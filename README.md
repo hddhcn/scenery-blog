@@ -5,10 +5,30 @@
 bash <(curl -Ls https://raw.githubusercontent.com/hddhcn/scenery-blog/main/scenery-blog.sh)
 ```
 
-* 若提示没有curl或wget，先安装即可
-* Ubuntu/Debian：apt-get install -y curl wget
-* Alpine：apk add curl wget
-* Fedora：dnf install -y curl wget
-* CentOS/Rocky/Almalinux/Oracle-linux/Amazon-linux：yum install -y curl wget
+博客长什么样
 
+- 首页顶部是蓝天渐变 + SVG 画的青山、太阳、江水，标题大字居中
+- 下面 4 篇风景游记卡片：云海日出、湖光山色、枫林晚照、雪山星空（渐变色封面，不依赖外部图片，离线也能打开）
+- 有「关于这个博客」和页脚，手机上自动适配
+
+安装菜单
+山 水 之 间 · 风 景 博 客
+1) 🏯  筑台迎客 · 一键安装风景博客
+2) 🏔  山中一览 · 查看博客状态
+3) ✏️  题字留名 · 修改标题/作者
+4) 🍂  归隐山林 · 卸载博客
+0) 🚪  掩门而去 · 退出
+
+
+用法：上传到 Ubuntu 服务器后 sudo bash scenery-blog.sh，选 1，依次填博客标题、作者、副标题、域名（留空就用 IP 访问）、端口（默认 80），确认 Y 后自动装 Nginx、生成页面、配站点并启动，最后打印访问地址。
+
+几点说明：
+
+- 网站文件在 /var/www/scenery-blog/index.html，想换文章直接编辑这个文件；菜单 3 改标题会重新生成首页（旧的自动备份）
+- 填域名的话，域名要先解析到服务器 IP；云防火墙/安全组记得放行端口
+- 如果装在 bbe.loc.cc 那台上，用 IP+80 会和选股博客冲突，建议填一个新域名，或者端口改 8080
+- 卸载只删博客文件和站点配置，不动 Nginx 本身；所有危险操作都要输 Y 确认
+- 我已实测菜单、状态查看、退出和首页生成（标题/作者替换正常），bash -n 通过；完整安装流程没在你的服务器上跑过
+
+要不要我直接帮你装到某台服务器上？你告诉我装哪台、用域名还是 IP+端口就行。
 
