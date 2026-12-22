@@ -44,11 +44,12 @@ need_root() {
 }
 
 esc_sed() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
+esc_html() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g'; }
 
 # ---------- 生成风景博客首页 ----------
 gen_index() { # $1=标题 $2=作者 $3=副标题
   local title author subtitle
-  title="$(esc_sed "$1")"; author="$(esc_sed "$2")"; subtitle="$(esc_sed "$3")"
+  title="$(esc_sed "$(esc_html "$1")")"; author="$(esc_sed "$(esc_html "$2")")"; subtitle="$(esc_sed "$(esc_html "$3")")"
   mkdir -p "$WEB_ROOT"
   cat > "${WEB_ROOT}/index.html" <<'HTML'
 <!DOCTYPE html>
@@ -129,14 +130,15 @@ HTML
 
 save_conf() { # $1=标题 $2=作者 $3=副标题 $4=域名 $5=端口 $6=HTTPS(1/0)
   mkdir -p "$WEB_ROOT"
-  cat > "$CONF_FILE" <<EOF
-TITLE=$1
-AUTHOR=$2
-SUBTITLE=$3
-DOMAIN=$4
-PORT=$5
-HTTPS=${6:-0}
-EOF
+  # 用 %q 转义写入，标题/作者含空格（如英文名）或特殊字符时 load_conf 才能正确读回
+  {
+    printf 'TITLE=%q\n' "$1"
+    printf 'AUTHOR=%q\n' "$2"
+    printf 'SUBTITLE=%q\n' "$3"
+    printf 'DOMAIN=%q\n' "$4"
+    printf 'PORT=%q\n' "$5"
+    printf 'HTTPS=%q\n' "${6:-0}"
+  } > "$CONF_FILE"
   chmod 600 "$CONF_FILE"
 }
 
@@ -244,6 +246,9 @@ server {
     location / {
         try_files \$uri \$uri/ =404;
     }
+    # 配置文件与首页备份不对外提供
+    location ~ /\. { deny all; }
+    location ~ \.bak- { deny all; }
 }
 EOF
   ln -sf "$NGINX_AVAIL" "$NGINX_ENABLED"
