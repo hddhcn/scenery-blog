@@ -297,7 +297,7 @@ install_blog() {
   # 本机有 IPv6 时同时监听 IPv6：域名有 AAAA 时 Let's Encrypt 优先走 IPv6，
   # 只监听 IPv4 会让验证请求落到默认站点返回 404
   local listen6=""
-  if [ -s /proc/net/if_inet6 ]; then
+  if ip -6 addr show scope global 2>/dev/null | grep -q 'inet6'; then
     listen6="    listen [::]:${port};"
   fi
   cat > "$NGINX_AVAIL" <<EOF
