@@ -202,7 +202,23 @@ enable_https() { # $1=域名；成功返回 0
       || { printf "${C_FLOWER}Certbot 安装失败，博客仍可通过 HTTP 访问。${C_RESET}\n"; return 1; }
   fi
   systemctl enable --now certbot.timer 2>/dev/null || true
-  if certbot --nginx -d "$domain" --non-interactive --agree-tos \
+  # 先自测验证路径：往 .well-known 放测试文件，用域名（优先 IPv6）取回来
+  local test_dir="${WEB_ROOT}/.well-known/acme-challenge" test_body
+  mkdir -p "$test_dir"
+  echo "scenery-blog-ok" > "${test_dir}/ping"
+  chown -R www-data:www-data "${WEB_ROOT}/.well-known" 2>/dev/null || true
+  test_body="$(curl -6 -s --max-time 10 "http://${domain}/.well-known/acme-challenge/ping" 2>/dev/null || true)"
+  if [ "$test_body" = "scenery-blog-ok" ]; then
+    echo "验证路径自测通过（IPv6 可达且文件正确）。"
+  else
+    printf "${C_FLOWER}⚠ 验证路径自测未通过：http://${domain}/.well-known/acme-challenge/ping 返回「${test_body:-空}」。${C_RESET}\n"
+    echo "   说明 IPv6 请求没落到博客站点（可能默认站点拦截、防火墙未放行 IPv6 80，或有其它服务占用）。"
+    echo "   可先在服务器执行：nginx -T | grep -E 'listen|server_name' 和 ss -tlnp | grep ':80' 排查。"
+    confirm "仍要继续申请吗？" || { echo "已取消证书申请，博客仍可通过 HTTP 访问。"; return 1; }
+  fi
+  # 用 webroot 验证（文件放博客目录）+ nginx 安装器写 SSL 配置，避免 nginx 验证器选错站点
+  if certbot run --authenticator webroot --installer nginx -w "$WEB_ROOT" -d "$domain" \
+       --non-interactive --agree-tos \
        --register-unsafely-without-email --redirect --keep-until-expiring; then
     nginx -t && { systemctl reload nginx 2>/dev/null || service nginx reload 2>/dev/null || true; }
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
@@ -294,14 +310,19 @@ ${listen6}
     location / {
         try_files \$uri \$uri/ =404;
     }
+    # Let's Encrypt 验证文件放行（下面的隐藏文件拦截不能挡住它）
+    location ^~ /.well-known/acme-challenge/ {
+        allow all;
+        try_files \$uri =404;
+    }
     # 配置文件与首页备份不对外提供
     location ~ /\. { deny all; }
     location ~ \.bak- { deny all; }
 }
 EOF
   ln -sf "$NGINX_AVAIL" "$NGINX_ENABLED"
-  # 用 IP 访问且 80 端口时，移除默认站点避免冲突（仅当它存在且不是本脚本的配置）
-  if [ -z "$domain" ] && [ "$port" = "80" ] && [ -e /etc/nginx/sites-enabled/default ]; then
+  # 80 端口安装时移除默认站点：它带 default_server，IPv6 验证请求可能落到它上面返回 404
+  if [ "$port" = "80" ] && [ -e /etc/nginx/sites-enabled/default ]; then
     rm -f /etc/nginx/sites-enabled/default
     echo "已移除 Nginx 默认站点，避免与博客冲突。"
   fi
