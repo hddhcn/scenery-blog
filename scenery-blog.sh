@@ -151,11 +151,51 @@ load_conf() {
 }
 
 # ---------- 启用 HTTPS（Let's Encrypt 免费证书，自动续期）----------
+# 申请前核对 DNS：Let's Encrypt 优先走 IPv6（AAAA），AAAA 指错或本机没监听 IPv6 都会验证失败（404/连接失败）
+check_dns_for_https() { # $1=域名；发现明显不一致时警告并询问是否继续
+  local domain="$1" a_list aaaa_list pub4 pub6 ip lip ok
+  a_list="$(getent ahostsv4 "$domain" 2>/dev/null | awk '{print $1}' | sort -u)"
+  aaaa_list="$(getent ahostsv6 "$domain" 2>/dev/null | awk '{print $1}' | sort -u)"
+  pub4="$(curl -4 -s --max-time 5 https://icanhazip.com 2>/dev/null || true)"
+  pub6="$(curl -6 -s --max-time 5 https://icanhazip.com 2>/dev/null || true)"
+  echo "DNS 核对：${domain}"
+  echo "  A 记录：${a_list:-无}    本机公网 IPv4：${pub4:-未知}"
+  echo "  AAAA 记录：${aaaa_list:-无}    本机公网 IPv6：${pub6:-无/未知}"
+  if [ -n "$aaaa_list" ]; then
+    ok=0
+    # AAAA 与本机任一全局 IPv6 地址一致即算对（出站走 WARP/代理时 curl 探到的公网 IPv6 可能不同）
+    local local6
+    local6="$(ip -6 addr show scope global 2>/dev/null | awk '/inet6/{split($2,a,"/"); print a[1]}')"
+    for ip in $aaaa_list; do
+      [ -n "$pub6" ] && [ "$ip" = "$pub6" ] && ok=1
+      for lip in $local6; do [ "$ip" = "$lip" ] && ok=1; done
+    done
+    if [ "$ok" != "1" ]; then
+      printf "${C_FLOWER}⚠ 域名的 AAAA（IPv6）记录与本机公网 IPv6 不一致。${C_RESET}\n"
+      echo "   Let's Encrypt 验证时优先走 IPv6，AAAA 指到别的机器会返回 404 导致申请失败。"
+      echo "   请先二选一：把 AAAA 改成本机公网 IPv6（${pub6:-本机无公网 IPv6}），或删除 AAAA 只留 A 记录；"
+      echo "   同时确认云防火墙/安全组放行 IPv6 的 80/443 端口。改完等 DNS 生效再重跑。"
+      confirm "仍要继续申请吗？" || return 1
+    fi
+  fi
+  if [ -n "$a_list" ] && [ -n "$pub4" ]; then
+    ok=0
+    for ip in $a_list; do [ "$ip" = "$pub4" ] && ok=1; done
+    if [ "$ok" != "1" ]; then
+      printf "${C_FLOWER}⚠ 域名的 A 记录与本机公网 IPv4（${pub4}）不一致，验证可能失败。${C_RESET}\n"
+      echo "   若域名在 Cloudflare 开了代理（橙色云朵），A 记录显示的是 Cloudflare IP，可先改仅 DNS（灰色云朵）。"
+      confirm "仍要继续申请吗？" || return 1
+    fi
+  fi
+  return 0
+}
+
 enable_https() { # $1=域名；成功返回 0
   local domain="$1" code
   echo
   printf "${C_SKY}🔒 正在为 %s 申请 Let's Encrypt 免费证书并启用 HTTPS...${C_RESET}\n" "$domain"
   echo "前提：域名已解析到本服务器公网 IP，云防火墙/安全组已放行 80 和 443 端口。"
+  check_dns_for_https "$domain" || { echo "已取消证书申请，博客仍可通过 HTTP 访问。"; return 1; }
   if ! command -v certbot >/dev/null 2>&1; then
     echo "未检测到 Certbot，正在安装..."
     apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y certbot python3-certbot-nginx \
@@ -180,6 +220,7 @@ enable_https() { # $1=域名；成功返回 0
     echo "   1) 域名还没解析到本服务器公网 IP，或 DNS 刚改还没生效（等几分钟再重跑安装）"
     echo "   2) 云防火墙/安全组没放行 80 / 443 端口"
     echo "   3) 域名在 Cloudflare 开了代理（橙色云朵），验证可能被拦，可先改成仅 DNS（灰色云朵）"
+    echo "   4) 域名有 AAAA（IPv6）记录但没指向本机：Let's Encrypt 优先走 IPv6，会拿到 404；把 AAAA 改对或删掉"
     echo "   排查后重新运行本脚本选 1 即可再次申请，不会重复签发已有证书。"
     return 1
   fi
@@ -237,9 +278,16 @@ install_blog() {
   save_conf "$title" "$author" "$subtitle" "$domain" "$port" 0
 
   if [ -n "$domain" ]; then server_name="$domain"; else server_name="_"; fi
+  # 本机有 IPv6 时同时监听 IPv6：域名有 AAAA 时 Let's Encrypt 优先走 IPv6，
+  # 只监听 IPv4 会让验证请求落到默认站点返回 404
+  local listen6=""
+  if [ -s /proc/net/if_inet6 ]; then
+    listen6="    listen [::]:${port};"
+  fi
   cat > "$NGINX_AVAIL" <<EOF
 server {
     listen ${port};
+${listen6}
     server_name ${server_name};
     root ${WEB_ROOT};
     index index.html;
